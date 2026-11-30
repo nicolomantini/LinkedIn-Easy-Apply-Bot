@@ -1,7 +1,11 @@
 name: Remove expired Zapply sponsorship
 
 on:
-  # The scheduled trigger will be set after the US time zone is confirmed.
+  # December 8, 2026 at 08:00 Pacific (16:00 UTC).
+  # Retry at 10:00 and 12:00 Pacific; subsequent runs are idempotent.
+  # The date/year guard below prevents removal in other years.
+  schedule:
+    - cron: '0 16,18,20 8 12 *'
   # A push of this file runs a read-only smoke check.
   push:
     paths:
@@ -87,14 +91,14 @@ jobs:
           current = request("GET", url + "?ref=" + quote(branch, safe=""))
           original = base64.b64decode(current["content"]).decode("utf-8")
           updated = remove_section(original)
-          today = datetime.now(ZoneInfo("Europe/Zurich")).date()
+          now = datetime.now(ZoneInfo("America/Los_Angeles"))
           event = os.environ["GITHUB_EVENT_NAME"]
           
           if original == updated:
               print("The Zapply section is already absent; no commit needed.")
-          elif event != "schedule" or today != TARGET:
+          elif event != "schedule" or now.date() != TARGET or now.hour < 8:
               print(f"Read-only check passed: the complete Zapply section can be removed.")
-              print(f"No changes made. Removal is permitted only on {TARGET}, Europe/Zurich.")
+              print(f"No changes made. Removal is permitted only on {TARGET} at or after 08:00 Pacific.")
           else:
               result = request("PUT", url, {
                   "message": "Remove expired Zapply sponsorship from README",
