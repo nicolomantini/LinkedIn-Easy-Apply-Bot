@@ -1,10 +1,7 @@
 name: Remove expired Zapply sponsorship
 
 on:
-  # Scheduled in UTC: 07:17 is 08:17 in Switzerland in December.
-  # Later runs retry failures and do nothing if removal already succeeded.
-  schedule:
-    - cron: '17 7,13,19 8 12 *'
+  # The scheduled trigger will be set after the US time zone is confirmed.
   # A push of this file runs a read-only smoke check.
   push:
     paths:
