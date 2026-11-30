@@ -1,0 +1,113 @@
+name: Remove expired Zapply sponsorship
+
+on:
+  # Scheduled in UTC: 07:17 is 08:17 in Switzerland in December.
+  # Later runs retry failures and do nothing if removal already succeeded.
+  schedule:
+    - cron: '17 7,13,19 8 12 *'
+  # A push of this file runs a read-only smoke check.
+  push:
+    paths:
+      - '.github/workflows/remove-zapply-sponsorship.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: remove-zapply-sponsorship
+  cancel-in-progress: false
+
+jobs:
+  remove-sponsorship:
+    if: github.repository == 'nicolomantini/LinkedIn-Easy-Apply-Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check or remove the expired sponsorship
+        shell: python
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          import base64
+          import json
+          import os
+          import re
+          from datetime import date, datetime
+          from urllib.error import HTTPError
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+          
+          TARGET = date(2026, 12, 8)
+          REPOSITORY = "nicolomantini/LinkedIn-Easy-Apply-Bot"
+          branch = os.environ["DEFAULT_BRANCH"]
+          api = os.environ["GITHUB_API_URL"]
+          url = f"{api}/repos/{REPOSITORY}/contents/README.md"
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "zapply-sponsorship-removal",
+          }
+          
+          def request(method, endpoint, payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              req = Request(endpoint, data=data, headers=headers, method=method)
+              with urlopen(req, timeout=30) as response:
+                  return json.load(response)
+          
+          def remove_section(text):
+              headings = list(re.finditer(
+                  r"^## \*\*Website & Autofill Extension\*\*[ \t]*\r?$", text, re.M
+              ))
+              if not headings:
+                  if "zapply" in text.lower():
+                      raise RuntimeError("Zapply content has changed; refusing an ambiguous edit.")
+                  return text
+              if len(headings) != 1:
+                  raise RuntimeError("Multiple matching sections; refusing an ambiguous edit.")
+              start = headings[0].start()
+              following = re.search(r"^## ", text[headings[0].end():], re.M)
+              if following is None:
+                  raise RuntimeError("No following section; refusing an ambiguous edit.")
+              end = headings[0].end() + following.start()
+              section = text[start:end]
+              for marker in (
+                  "Sponsored by Zapply", "apply-faster-banner.png",
+                  "get-started-button.png", "ref=github-cta-nicolomantini",
+              ):
+                  if marker not in section:
+                      raise RuntimeError(f"Expected sponsorship marker missing: {marker}")
+              if not text[end:].startswith("## Setup"):
+                  raise RuntimeError("Following heading changed; refusing an ambiguous edit.")
+              updated = text[:start] + text[end:]
+              if "zapply" in updated.lower():
+                  raise RuntimeError("Unexpected Zapply content outside the section.")
+              return updated
+          
+          current = request("GET", url + "?ref=" + quote(branch, safe=""))
+          original = base64.b64decode(current["content"]).decode("utf-8")
+          updated = remove_section(original)
+          today = datetime.now(ZoneInfo("Europe/Zurich")).date()
+          event = os.environ["GITHUB_EVENT_NAME"]
+          
+          if original == updated:
+              print("The Zapply section is already absent; no commit needed.")
+          elif event != "schedule" or today != TARGET:
+              print(f"Read-only check passed: the complete Zapply section can be removed.")
+              print(f"No changes made. Removal is permitted only on {TARGET}, Europe/Zurich.")
+          else:
+              result = request("PUT", url, {
+                  "message": "Remove expired Zapply sponsorship from README",
+                  "content": base64.b64encode(updated.encode("utf-8")).decode("ascii"),
+                  "sha": current["sha"],
+                  "branch": branch,
+              })
+              commit = result["commit"]["sha"]
+              verified = request("GET", url + "?ref=" + quote(commit, safe=""))
+              actual = base64.b64decode(verified["content"]).decode("utf-8")
+              if actual != updated:
+                  raise RuntimeError("Published README verification failed.")
+              print("Removed the expired Zapply sponsorship: " + result["commit"]["html_url"])
